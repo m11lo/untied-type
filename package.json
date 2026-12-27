@@ -1,0 +1,16 @@
+{
+  "name": "untied-type",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "node scripts/serve.mjs",
+    "data": "node scripts/prepare-data.mjs",
+    "security:assets": "node scripts/web-security.mjs --check",
+    "security:assets:write": "node scripts/web-security.mjs --write",
+    "security:deployment": "node scripts/verify-deployment.mjs",
+    "security:lint": "node qa/browser/node_modules/eslint/bin/eslint.js --config qa/browser/eslint.config.mjs dist scripts windows qa/browser-*.mjs",
+    "security:inventory": "node scripts/release-inventory.mjs"
+  }
+}

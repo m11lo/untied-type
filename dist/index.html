@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fdfaf5">
+  <meta name="description" content="A quiet space to write, with personal English spelling help that keeps your voice.">
+  <title>Untied Type · Your words, uninterrupted</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css" integrity="sha384-J2iPzi0a35e1TnVb1nFe1i80mlmfTko4YQmPNDImaKWeXFQs8WhC6qa8326uoTLT">
+  <script type="module" src="./app.js?v=17" integrity="sha384-Rz4rBBb4khlw6zSxKMawuXm1AJPBaxCUBIJMDImDAlzUWcTPz+foM+7obU/hhOTd"></script>
+</head>
+<body>
+  <a class="skip-link" href="#writing">Skip to writing</a>
+  <header class="topbar wrap">
+    <a class="brand" href="#writing" aria-label="Untied Type writing space"><img src="./wordmark.png" alt="Untied Type" width="2172" height="724"></a>
+    <div class="top-actions"><span class="language">English</span><button class="button quiet" id="open-words"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h13v16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 12h13M8 8h7M8 11h5"/></svg>My words <span class="count" id="word-total">0</span></button></div>
+  </header>
+
+  <main class="wrap">
+    <section class="intro" aria-labelledby="page-title">
+      <div><p class="eyebrow">A LITTLE HELP. STILL ALL YOU.</p><h1 id="page-title">Keep your thoughts flowing.</h1><p class="intro-copy">Write naturally. We’ll help with the spelling.</p></div>
+      <span class="privacy-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Text stays on your device</span>
+    </section>
+
+    <div id="storage-warning" class="notice" role="alert" hidden></div>
+    <div id="pattern-warning" class="notice" role="alert" hidden></div>
+    <div class="workspace">
+      <section class="writing-card" aria-label="Writing space">
+        <div class="editor-toolbar">
+          <label for="writing" class="editor-label">Your writing</label>
+          <label class="switch-label"><input id="auto-correct" type="checkbox" role="switch" checked disabled><span class="switch" aria-hidden="true"></span><span>Spelling help</span></label>
+        </div>
+        <div class="editor-inner">
+          <textarea id="writing" placeholder="Start anywhere. A thought, a message, a bit of homework…" aria-describedby="writing-hint" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
+          <div class="suggestions" id="suggestions" hidden aria-label="Possible spellings"></div>
+        </div>
+        <div class="editor-status"><span id="engine-status" role="status">Getting your spelling help ready…</span><span id="writing-count">0 words</span></div>
+        <div class="editor-actions">
+          <div class="secondary-actions"><button class="button quiet" id="undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7H4v-4M4 7a8 8 0 1 1-1 8"/></svg>Undo fix</button><button class="button quiet" id="check-writing" disabled>Check writing</button></div>
+          <button class="button primary" id="copy" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></svg>Copy text</button>
+        </div>
+      </section>
+
+      <aside class="fixes-panel" aria-labelledby="fixes-title">
+        <div class="panel-title"><h2 id="fixes-title">Little fixes</h2><span class="count" id="fix-count">0</span></div>
+        <p class="panel-description">The words we helped along.</p>
+        <div id="empty-history" class="empty-history"><div class="example-fix" aria-hidden="true"><span>assigment</span><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg><strong>assignment</strong></div><p>Your corrections will appear here. You can always undo them.</p><button class="button example-button" id="try-example" disabled>Try an example</button></div>
+        <ol class="history-list" id="history"></ol>
+        <div class="slang-note"><span class="small-spark" aria-hidden="true">✳</span><div><h3>Your voice stays yours.</h3><p>“gonna”, “rn”, “tbh”… your slang belongs here.</p></div></div>
+      </aside>
+    </div>
+
+    <div class="under-editor"><p id="writing-hint">Spelling and punctuation fixes happen as you type. Press <strong>Backspace</strong> right after a fix to undo it.</p><button class="text-button" id="download" disabled>Download writing</button></div>
+    <section class="personal-strip"><div class="personal-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.5 5.5L21 9l-5 4.5 1.5 6.5-5.5-3.5L6.5 20 8 13.5 3 9l6.5-.5Z"/></svg></div><div><h2>Fix a mistake you make often</h2><p>Save it once to fix it automatically on Space.</p></div><button class="text-button" id="teach">Add a correction</button></section>
+    <footer><p>Early prototype · Works inside this writing box.</p><div><button class="text-button" id="about">How it works</button><a href="./credits.html" target="_blank" rel="noopener">Credits</a></div></footer>
+  </main>
+
+  <dialog id="words-dialog" aria-labelledby="words-title">
+    <div class="dialog-header"><div><p class="eyebrow">PERSONAL TO YOU</p><h2 id="words-title">My words</h2></div><button class="icon-button" data-close aria-label="Close My words">×</button></div>
+    <p class="dialog-intro">Saved in this browser. Export a backup to keep a copy or move your words to another device.</p>
+    <p class="dialog-intro">Untied Type learns when you fix the same typo the same way twice. You can remove a learned correction below.</p>
+    <div id="profile-message" role="status" class="form-message"></div>
+    <form id="learn-form" class="word-form"><h3>Add an automatic correction</h3><div class="learning-fields"><div><label class="field-label" for="typed-word">What I type</label><input id="typed-word" placeholder="e.g. intenshonly" autocorrect="off" maxlength="40" required autocapitalize="off" autocomplete="off" spellcheck="false"></div><div><label class="field-label" for="intended-word">What I mean</label><input id="intended-word" placeholder="e.g. intentionally" autocorrect="off" maxlength="40" required autocapitalize="off" autocomplete="off" spellcheck="false"></div></div><button class="button quiet save-pair" type="submit">Save correction</button></form>
+    <form id="keep-form" class="word-form"><label for="keep-word">Keep a word exactly as it is</label><p>For names, slang, and words you spell your way.</p><div class="form-row"><input id="keep-word" name="word" placeholder="e.g. zorbly" maxlength="40" required autocomplete="off" autocapitalize="off" spellcheck="false"><button class="button primary" type="submit">Keep word</button></div></form>
+    <div class="saved-words"><h3>Your saved words</h3><p id="no-words">No personal words yet. Common slang is already recognised.</p><ul id="saved-list"></ul></div>
+    <div class="backup-actions"><button class="button quiet" id="export-words">Export words</button><button class="button quiet" id="import-words">Import words</button><input id="import-file" type="file" accept="application/json,.json" hidden></div>
+    <p class="small-note">Import adds words. It keeps your current choices if a backup has a different correction.</p>
+  </dialog>
+
+  <dialog id="about-dialog" aria-labelledby="about-title"><div class="dialog-header"><h2 id="about-title">A little help with spelling.</h2><button class="icon-button" data-close aria-label="Close explanation">×</button></div><div class="about-copy"><p>Untied Type uses how a word sounds, nearby keys, switched letters, and the words around a typo as clues. Clear matches are fixed when you finish a word.</p><p>Sometimes the next words make an earlier typo clearer. If you type “hwo are you”, Untied Type can fix “hwo” to “who”. Correctly spelled words and joined shorthand keep their spelling. Your sentence stays yours.</p><p><strong>You’re in charge.</strong> Undo reverses a fix. “Keep original” also remembers your spelling. If two ordinary edits fix the same typo the same way, Untied Type learns from them.</p><p><strong>Your text stays here.</strong> The app sends no writing to an AI service. Your writing isn’t saved after you close or reload this page, so copy or download anything you want to keep. Personal words stay in this browser; clearing browser data can remove them. Export a backup for a separate copy.</p><p>This page works only in its own writing box. It doesn’t install a keyboard or change typing in other apps.</p></div></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <noscript><p class="notice">Enable JavaScript to use local spelling correction. No writing is sent to a spelling service.</p></noscript>
+</body>
+</html>

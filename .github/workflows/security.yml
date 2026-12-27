@@ -1,0 +1,155 @@
+name: Security verification
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.16.0'
+      - run: npm test
+      - run: npm run security:assets
+      - run: npm ci --prefix qa/browser --ignore-scripts
+      - run: npm audit --prefix qa/browser --audit-level=moderate
+      - run: npm run security:lint
+      - name: Record reviewed software inventory
+        run: |
+          npm run security:inventory
+          npm sbom --prefix qa/browser --package-lock-only --sbom-format cyclonedx > qa/release-inventory/qa-dependencies.cdx.json
+      - name: Retain dependency and asset inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reviewed-software-inventory
+          path: qa/release-inventory/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Native static analysis
+        run: |
+          mkdir -p qa/security-ci
+          clang++ --analyze -std=c++20 -Xanalyzer -analyzer-output=text -Werror windows/engine.cpp > qa/security-ci/clang-analysis.txt 2>&1 || { cat qa/security-ci/clang-analysis.txt; exit 1; }
+          cat qa/security-ci/clang-analysis.txt
+          if grep -Fq 'warning:' qa/security-ci/clang-analysis.txt; then exit 1; fi
+      - name: Native memory safety regression tests
+        run: |
+          mkdir -p qa/security-ci
+          node windows/prepare-dictionary.mjs qa/security-ci/flowwrite-dictionary.tsv
+          clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer windows/engine.cpp windows/engine_test.cpp -o qa/security-ci/engine-test
+          qa/security-ci/engine-test qa/security-ci/flowwrite-dictionary.tsv
+      - name: Fuzz malformed dictionary and preferences
+        run: |
+          mkdir -p qa/security-ci/corpus
+          printf 'word\tthis\t900000000\nfix\tthims\tthis\nsound-rule\tth\t0\tany\npronunciation\tthis\t1iS\n' > qa/security-ci/corpus/rules
+          printf 'personal\tmytypo\tword\npersonal-keep\tthims\t\n' > qa/security-ci/corpus/profile
+          clang++ -std=c++20 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer windows/engine.cpp windows/fuzz_engine.cpp -o qa/security-ci/fuzz-engine
+          qa/security-ci/fuzz-engine -max_total_time=60 -max_len=4096 -timeout=5 qa/security-ci/corpus
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.16.0'
+      - name: Scan tracked source and Git history with Gitleaks
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' 'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz' --output "$archive"
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --log-opts='--all' .
+          node scripts/export-public-source.mjs
+          snapshot="$(find qa -maxdepth 1 -type d -name 'public-source-review-*' -print -quit)"
+          test -d "$snapshot"
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 "$snapshot"
+
+  windows-build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.16.0'
+      - name: Fetch and verify the pinned Zig toolchain
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'flowwrite-zig.zip'
+          $toolchain = Join-Path $env:RUNNER_TEMP 'flowwrite-zig'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip' -OutFile $archive
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($actual -ne '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c') { throw 'Zig checksum mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $toolchain
+          $zig = Join-Path $toolchain 'zig-x86_64-windows-0.15.2/zig.exe'
+          & ./windows/build.ps1 -Zig $zig -CompileOnly
+          & ./windows/build.ps1 -Zig $zig -Wasi
+      - name: Browser privacy and tampering checks
+        run: |
+          npm ci --prefix qa/browser --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw 'Browser dependency installation failed' }
+          foreach ($check in @('personal','punctuation','phonetic','security')) {
+            & node "qa/browser-$check.mjs"
+            if ($LASTEXITCODE -ne 0) { throw "Browser check failed: $check" }
+          }
+          ./windows/test-personal-words.ps1
+          & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -File ./windows/test-personal-words.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell storage tests failed' }
+      - name: Prepare an exact unsigned signing review set
+        run: ./windows/prepare-private-signing.ps1
+      - name: Retain unsigned test build for review
+        if: ${{ github.event.repository.private }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows-signing-review
+          retention-days: 7
+          if-no-files-found: error
+          path: qa/private-signing-*/
+
+  codeql:
+    # GitHub's free CodeQL service is available for public repositories.
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            os: ubuntu-latest
+          - language: actions
+            os: ubuntu-latest
+          - language: c-cpp
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: '/language:${{ matrix.language }}'

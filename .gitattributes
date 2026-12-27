@@ -1,0 +1,4 @@
+# Browser integrity digests cover exact deployed bytes on every platform.
+dist/** text eol=lf
+*.png binary
+*.ico binary

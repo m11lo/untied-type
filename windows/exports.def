@@ -1,0 +1,4 @@
+LIBRARY Flowwrite
+EXPORTS
+    DllCanUnloadNow
+    DllGetClassObject

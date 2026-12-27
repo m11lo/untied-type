@@ -1,0 +1,10 @@
+{
+  "name": "flowwrite-qa",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "eslint": "10.17.0",
+    "eslint-plugin-security": "4.2.1",
+    "playwright-core": "1.66.1"
+  }
+}
