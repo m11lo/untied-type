@@ -1,4 +1,4 @@
-import {createEngine,MAX_CONTEXT} from './engine.js?v=23';
+import {createEngine,MAX_CONTEXT} from './engine.js?v=24';
 import {loadDictionary} from './load-dictionary.js';
 import {completedWord,applyChange,undoChange,protectedToken,textEdit,trackWordEdit} from './editor.js?v=9';
 import {STORAGE_KEY,MAX_BACKUP_BYTES,emptyProfile,loadProfile,saveProfile,mergeProfile,learn,protect} from './profile.js';

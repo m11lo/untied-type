@@ -295,6 +295,9 @@ test('recovers words spelled by sound, even when several letters differ',()=>{
 });
 
 test('adds unambiguous apostrophes and standard hyphens while preserving real words',()=>{
+  assert.equal(engine.correct("dosen't").word,"doesn't");
+  assert.equal(engine.correct('dosen’t').word,'doesn’t');
+  assert.equal(engine.correct('do’sen’t').word,'do’sen’t');
   for(const [typed,intended] of [
     ['ive',"I've"],['im',"I'm"],['i', 'I'],['i’ve','I’ve'],['dont',"don't"],['youre',"you're"],
     ['doesnt',"doesn't"],['youll',"you'll"],['weve',"we've"],['couldve',"could've"],

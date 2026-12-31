@@ -871,8 +871,8 @@ export function createEngine({words, bigrams={}, pronunciations={}}) {
     }
     if (slang.has(word)) return keep;
     if (/['’]/.test(word)) {
-      const fix=commonCorrections.get(word.replace('’',"'"));
-      if(fix)return {word:matchCase(original,word.includes('’')?fix.replace("'",'’'):fix),kind:'auto',suggestions:[],reason:'Swapped letters'};
+      const fix=commonCorrections.get(word.replaceAll('’',"'"));
+      if(fix)return {word:matchCase(original,word.includes('’')?fix.replaceAll("'",'’'):fix),kind:'auto',suggestions:[],reason:'Swapped letters'};
       return keep;
     }
     const hyphenated=knownHyphens.get(word);
