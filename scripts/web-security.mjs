@@ -6,7 +6,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 export const webRoot=fileURLToPath(new URL('../dist/',import.meta.url));
 export const publicAssets=Object.freeze([
-  'index.html','credits.html','404.html','app.js','engine.js','editor.js',
+  'index.html','credits.html','404.html','app.js','engine.js','spellings.js','editor.js',
   'profile.js','typing-patterns.js','phonetic.js','load-dictionary.js',
   'data-integrity.js','styles.css','icon.svg','wordmark.png','data/english.json',
   'data/SCOWL-README.txt','data/SYMSPELL-LICENSE.txt','data/CMUDICT-LICENSE.txt'

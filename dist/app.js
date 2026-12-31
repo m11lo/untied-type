@@ -1,4 +1,4 @@
-import {createEngine,MAX_CONTEXT} from './engine.js?v=15';
+import {createEngine,MAX_CONTEXT} from './engine.js?v=23';
 import {loadDictionary} from './load-dictionary.js';
 import {completedWord,applyChange,undoChange,protectedToken,textEdit,trackWordEdit} from './editor.js?v=9';
 import {STORAGE_KEY,MAX_BACKUP_BYTES,emptyProfile,loadProfile,saveProfile,mergeProfile,learn,protect} from './profile.js';
@@ -16,6 +16,9 @@ let dictionaryStatus='loading';
 let suggestionQueue=[];
 let manualEdit=null;
 let immediateUndo=null;
+// Remember a rejected guess for one more occurrence in this writing session.
+// Store only the pair, never the surrounding text or an undo history on disk.
+const rejected=new Map();
 let toastTimer,mutationQueue=Promise.resolve();
 let storage;
 try { storage=window.localStorage; } catch { storage={getItem(){throw Error('Storage unavailable');}}; }
@@ -226,7 +229,9 @@ function addFix(range,result,typing=false){
   shiftChanges(range.start,range.end,result.word.length);
   if(manualEdit && range.start<=manualEdit.end)manualEdit=null;
   writeValue(applied.text,applied.caret);
-  const change={...applied.change,active:true,undone:false,reason:result.reason,fromPattern:result.fromPattern};
+  // When context revises an earlier fix, Undo should restore the actual
+  // keystrokes, not the editor's provisional guess.
+  const change={...applied.change,original:range.typed??range.original,active:true,undone:false,reason:result.reason,fromPattern:result.fromPattern};
   changes.push(change);
   if(typing)immediateUndo={change,caret:applied.caret};
   if(changes.length>30)changes.shift();
@@ -242,6 +247,11 @@ function undoFix(change){
   manualEdit=null;
   immediateUndo=null;
   if(change.fromPattern)void updatePatterns(p=>removePattern(p,change.original.toLowerCase(),change.replacement.toLowerCase()));
+  const from=change.original.toLowerCase(),to=change.replacement.toLowerCase();
+  if(from!==to && engine.canLearnFrom(from) && !Object.hasOwn(profile.pairs,from)){
+    rejected.set(from,to);
+    if(rejected.size>30)rejected.delete(rejected.keys().next().value);
+  }
   showSuggestions([]);
   writeValue(result.text,result.caret);renderHistory();writing.focus({preventScroll:true});
   toast(`Restored “${change.original}”.`);return true;
@@ -279,9 +289,21 @@ function showSuggestions(items){
   box.append(skip);
 }
 function correctionFor(range){
-  return engine.correct(range.typed??range.original,
+  const typed=range.typed??range.original;
+  const result=engine.correct(typed,
     writing.value.slice(Math.max(0,range.start-MAX_CONTEXT-1),range.start),
-    writing.value.slice(range.end,range.end+MAX_CONTEXT+1),{...profile,typingPatterns});
+    writing.value.slice(range.end,range.end+MAX_CONTEXT+1),{...profile,typingPatterns},
+    range.tentative?range.original.toLowerCase():'');
+  const key=typed.toLowerCase();
+  if(rejected.has(key) && !range.typed){
+    const last=rejected.get(key);
+    rejected.delete(key);
+    // An unresolved spelling can turn into the rejected correction one word
+    // later. Skip the review queue on this occurrence as well.
+    if(!Object.hasOwn(profile.pairs,key) && (last===result.word.toLowerCase() || result.kind==='review' || result.kind==='suggest'))
+      return {word:typed,kind:'keep',reason:'Previous correction undone',suggestions:[]};
+  }
+  return result;
 }
 const MAX_DEFERRED_WORDS=8;
 function reviewEarlierWords(current){
@@ -442,6 +464,7 @@ $('download').addEventListener('click',()=>download(writing.value,'my-writing.tx
 // Do not retain a draft or correction history when the browser parks this
 // document in its back/forward cache. Saved personal preferences stay intact.
 window.addEventListener('pagehide',()=>{
+  rejected.clear();
   checkId++;
   writing.value='';
   previousValue='';changes=[];deferred=[];manualEdit=null;immediateUndo=null;

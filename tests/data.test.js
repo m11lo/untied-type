@@ -1,10 +1,269 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createEngine} from '../dist/engine.js';
+import {createEngine,reviewedReadings} from '../dist/engine.js';
+import {spellings,spellingForms} from '../dist/spellings.js';
 const data=JSON.parse(readFileSync(new URL('../dist/data/english.json',import.meta.url)));
 const start=performance.now();
 const engine=createEngine(data);
+
+test('reviewed spellings need a unique reading or a matching neighbour',()=>{
+  for(const [typed,choices] of reviewedReadings){
+    assert.ok(!Object.hasOwn(data.words,typed),typed);
+    for(const choice of choices)assert.ok(Object.hasOwn(data.words,choice),choice);
+    assert.equal(engine.correct(typed).word,choices.length===1?choices[0]:typed);
+    assert.equal(engine.correct(typed,'','',{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,'','',{pairs:{[typed]:'custom'}}).word,'custom');
+  }
+  assert.equal(engine.correct('wokin','',' hard').word,'working');
+  assert.equal(engine.correct('wokin','',' home').word,'walking');
+  assert.equal(engine.correct('wokin','',' yesterday').word,'wokin');
+  assert.equal(engine.correct('wokin','we ','. home').word,'wokin');
+  assert.equal(engine.correct('mssge','a ').word,'message');
+  assert.equal(engine.correct('mssge','back ').word,'massage');
+  assert.equal(engine.correct('mssge','text ',' therapy').word,'mssge');
+  assert.equal(engine.correct('intrements').word,'intrements');
+  assert.equal(engine.correct('intrements','musical ').word,'instruments');
+  assert.equal(engine.correct('intrements','small ').word,'increments');
+  assert.equal(engine.correct('anchous','',' about the test').word,'anxious');
+  assert.equal(engine.correct('teine','',' can').word,'tin');
+  assert.equal(engine.correct('solmn').word,'solemn');
+  assert.equal(engine.correct('usain').word,'usain');
+});
+
+test('preserves the typed letters before changing an ending or guessing from sound',()=>{
+  for(const [typed,want] of Object.entries({
+    competel:'complete',witneesds:'witnessed',originatwr:'originated',
+    cotast:'contrast',ecnds:'seconds',whrby:'whereby',nvke:'invoke',jdical:'judicial',
+    initiars:'initials',behavioiq:'behaviour',frewre:'freeware',resles:'restless'
+  })){
+    assert.equal(engine.correct(typed).word,want,typed);
+    assert.equal(engine.correct(typed,'','',{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,'','',{pairs:{[typed]:'custom'}}).word,'custom');
+  }
+  for(const word of ['compete','complete','completely','witnesses','originator','originated',
+    'catalog','catalogue','modeling','modelling','colored','humor','liters','labeling','passcode','plow','srsly'])
+    assert.equal(engine.correct(word,'they ',' the word').word,word);
+  for(const word of ['disctree','getl'])assert.equal(engine.correct(word).word,word);
+  assert.equal(engine.correct('sysm','file ').word,'system');
+  assert.equal(engine.correct('dvce','this ').word,'device');
+  assert.equal(engine.correct('dvce','this ','',{keep:['dvce']}).word,'dvce');
+  assert.equal(engine.correct('face','our ').word,'face');
+});
+
+test('a QWERTY neighbour can win a close contest without overriding a simpler slip',()=>{
+  for(const [typed,want] of Object.entries({thst:'that',besy:'best',ckme:'come',wgen:'when',llve:'love'})){
+    assert.equal(engine.correct(typed).word,want);
+    assert.equal(engine.correct(typed,'','',{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,'','',{pairs:{[typed]:'custom'}}).word,'custom');
+  }
+  assert.equal(engine.correct('thst','I think ',' it works').word,'that');
+  assert.equal(engine.correct('thst','rocket ').word,'that');
+  assert.equal(engine.correct('that','rocket ').word,'that');
+  assert.equal(engine.correct('fedl').word,'fedl');
+  assert.equal(engine.correct('schooo','the ',' bus').word,'school');
+  assert.equal(engine.correct('noooo').word,'noooo');
+});
+
+test('a second clue decides ambiguous sentence readings without crossing a stop or overriding personal words',()=>{
+  for(const [typed,left,right,want] of [
+    ['thst','the rocket ',' we built','that'],['thst','the engine ',' failed','that'],
+    ['thst','measure rocket ','','thrust'],['thst','measure. rocket ','','that'],
+    ['thst','we measured the rocket ','','thrust'],['thst','we measured. the rocket ','','that'],
+    ['wsnt','I ',' sure',"wasn't"],['wsnt','she ',' feeling well',"wasn't"],
+    ['wsnt','I ',' there yesterday','wsnt'],['wsnt','I ','. sure','wsnt'],
+    ['wsnt','I ','','wsnt'],['wsnt','I ',' to','wsnt'],['wsnt','I ',' to work','wsnt'],
+    ['wsnt','I ',' to school.','went'],['wsnt','I ',' to learn','want'],
+    ['wsnt','I ',' to. school','wsnt'],['wsnt','I ',' to\nschool','wsnt'],
+    ['wsnt','I ',' to work. tomorrow','wsnt'],['wsnt','I ',' to work tomorrow','want'],
+    ['wnt','we ',' to the park','went'],['wnt','we ',' to play','want'],
+    ['thsn','if so ',' we left','then'],['thsn','faster ',' before','than'],
+    ['thn','more useful ',' that','than'],
+    ['yout','can ',' phone me','you'],['yout','can ',' phone ring','your'],
+    ['yout','can ',' phone. me','yout'],['yout','can ',' phone','yout'],
+    ['yout','can ',' help','you'],['yout','I need ',' help','your'],
+  ]){
+    assert.equal(engine.correct(typed,left,right).word,want,left+typed+right);
+    assert.equal(engine.correct(typed,left,right,{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,left,right,{pairs:{[typed]:'custom'}}).word,'custom');
+  }
+  for(const word of ['want','went','that','thrust','then','than','you','your','wont'])
+    assert.equal(engine.correct(word,'I ',' to school').word,word);
+});
+
+test('two neighbours can resolve missing letters or a close key without crossing punctuation',()=>{
+  assert.equal(engine.correct('weahr','the ').word,'weahr');
+  for(const tail of ['. was','! was','\nwas'])assert.equal(engine.correct('weahr','the ',tail).word,'weahr');
+  for(const [typed,left,right,want] of [
+    ['weahr','the ',' was','weather'],['frnds','my ',' are','friends'],
+    ['bqll','the ',' of','ball'],['caro','the ',' monoxide','carbon']
+  ]){
+    const fix=engine.correct(typed,left,right);
+    assert.equal(fix.word,want);
+    assert.equal(fix.contextSupported,true);
+    assert.equal(engine.correct(typed,left,right,{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,left,right,{pairs:{[typed]:'custom'}}).word,'custom');
+  }
+  assert.equal(engine.correct('bsll','the ',' and').word,'bsll');
+  assert.equal(engine.correct('getl','',' breeze').word,'gentle');
+  assert.equal(engine.correct('getl','',' stir').word,'gently');
+  assert.equal(engine.correct('earth','the ',' was').word,'earth');
+  assert.equal(engine.correct('bill','the ',' of').word,'bill');
+});
+
+test('every dictionary spelling survives context and learned patterns',()=>{
+  for(const word of Object.keys(data.words)){
+    const profile={typingPatterns:{[word]:{to:'test',count:10}}};
+    const actual=engine.correct(word,'I like ',' very much',profile).word;
+    const expected=/^i(?:['’](m|ve|ll|d))?$/.test(word)?'I'+word.slice(1):word;
+    assert.equal(actual,expected,word);
+  }
+});
+
+test('one internal error, two missing letters and scrambled endings use distinct evidence',()=>{
+  for(const [typed,want] of Object.entries({
+    bistuits:'biscuits',gsaceful:'graceful',onbself:'oneself',bisuts:'biscuits',convential:'conventional',
+    sitble:'suitable',chemlaci:'chemical',schoowklro:'schoolwork',cashsire:'cashiers',
+    complqihed:'complained',electilhs:'elections'
+  })){
+    const fix=engine.correct(typed);
+    assert.equal(fix.word,want,typed);
+    assert.equal(fix.kind,'auto');
+    assert.equal(engine.correct(typed,'','',{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,'','',{pairs:{[typed]:'custom'}}).word,'custom');
+  }
+  for(const token of ['prodicew','discharhew','srsly','GSACEFUL','mySchool','chemical','tavl'])
+    assert.equal(engine.correct(token).word,token);
+  assert.equal(engine.correct('tavl','we travel and then we ').word,'travel');
+  assert.equal(engine.correct('tavl','we travel. now we ').word,'tavl');
+  assert.equal(engine.correct('tavl','travel one two three four five six seven eight nine ten ').word,'tavl');
+});
+
+test('recovers two adjacent or separated omissions while respecting personal spellings',()=>{
+  for(const [typed,want] of Object.entries({
+    schl:'school',homerk:'homework',scnce:'science',mesge:'message',exmle:'example',
+    brckt:'bracket',chckd:'checked',teapy:'therapy',guantee:'guarantee',becus:'because'
+  })){
+    const fix=engine.correct(typed);
+    assert.equal(fix.word,want,typed);
+    assert.equal(fix.kind,'auto',typed);
+    assert.equal(engine.correct(typed,'','',{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,'','',{pairs:{[typed]:'custom'}}).word,'custom');
+  }
+  assert.equal(engine.correct('homerk','my ').word,'homework');
+  assert.equal(engine.correct('cermon').word,'sermon');
+  assert.equal(engine.correct('tasit').word,'tacit');
+  assert.equal(engine.correct('exmle','See. ').word,'Example');
+  for(const typed of ['mssge','ounry','srsly','plsss','rn','Schl','BRCKT','nor','school','science'])
+    assert.equal(engine.correct(typed).word,typed);
+});
+
+test('uses an adjacent word to settle a two-letter omission without overriding a simpler fix',()=>{
+  assert.equal(engine.correct('tavl').word,'tavl');
+  assert.equal(engine.correct('tavl','air ').word,'travel');
+  assert.equal(engine.correct('higes','the ').word,'higes');
+  assert.equal(engine.correct('higes','the ',' level').word,'highest');
+  assert.equal(engine.correct('higes','the ','. level').word,'higes');
+  assert.equal(engine.correct('higes','the ',' level',{keep:['higes']}).word,'higes');
+  assert.equal(engine.correct('higes','the ',' level',{pairs:{higes:'highs'}}).word,'highs');
+  for(const [typed,want] of [['locar','local'],['artic','arctic'],['lesure','leisure'],['scietist','scientist']])
+    assert.equal(engine.correct(typed,'the ').word,want);
+});
+
+test('recovers two typing slips without inserting text or overriding saved choices',()=>{
+  for(const [typed,want] of Object.entries({
+    asignmnet:'assignment',scoolwrok:'schoolwork',lbiray:'library',qusetin:'question',
+    snetnce:'sentence',teahcr:'teacher',trhugh:'through',mseaage:'message',ltettr:'letter',
+    assgnmnt:'assignment',gvrnment:'government',intrestng:'interesting',edcatuon:'education',
+    sucsesful:'successful',scinec:'science',comptr:'computer'
+  })){
+    const result=engine.correct(typed);
+    assert.equal(result.kind,'auto',typed);
+    assert.equal(result.word,want,typed);
+    assert.equal(engine.correct(typed,'','',{keep:[typed]}).word,typed);
+    assert.equal(engine.correct(typed,'','',{pairs:{[typed]:'example'}}).word,'example');
+  }
+});
+
+test('checks dictionary endings and uncommon words outside the main spelling index',()=>{
+  for(const [from,to] of Object.entries({
+    storys:'stories',companys:'companies',permition:'permission',practicle:'practical',
+    accidently:'accidentally',atentively:'attentively',exhileration:'exhilaration',
+    hippopotamous:'hippopotamus',drunkeness:'drunkenness',galleped:'galloped'
+  }))assert.equal(engine.correct(from).word,to,from);
+  for(const word of ['rights','always','offense','defense','actually','publicly','article','instruction','Storys',
+    'Snetnce','srsly','plsss','@qusetin','teahcr@example.org','rn','Holliday'])
+    assert.equal(engine.correct(word).word,word);
+});
+
+test('chooses a double error only when neighbouring words support it',()=>{
+  assert.equal(engine.correct('epncil','one ').word,'pencil');
+  assert.equal(engine.correct('epncil','two ').word,'pencils');
+  assert.equal(engine.correct('pormies','many ').word,'promises');
+  assert.equal(engine.correct('coevr','four leaf ').word,'clover');
+  assert.equal(engine.correct('coevr','book ').word,'cover');
+  assert.equal(engine.correct('coevr','a ',' field').word,'clover');
+  assert.equal(engine.correct('coevr','four leaf ','',{keep:['coevr']}).word,'coevr');
+  assert.equal(engine.correct('coevr','four leaf ','',{pairs:{coevr:'cover'}}).word,'cover');
+  assert.equal(engine.correct('pencil','two ').word,'pencil');
+  assert.equal(engine.correct('cover','four leaf ').word,'cover');
+  assert.equal(engine.correct('answrs','the ').word,'answers');
+});
+
+test('a missing neighbour cannot contribute a phantom phrase from the dictionary',()=>{
+  const first=createEngine({words:{index:5000000,under:90000000},bigrams:{'undefined index':900000000}});
+  const second=createEngine({words:{index:5000000,under:90000000},bigrams:{}});
+  for(const word of ['ander','insey','indexse','indxe'])assert.deepEqual(first.correct(word),second.correct(word));
+});
+
+test('reviewed typos and their inflections never displace dictionary words',()=>{
+  const forms=spellingForms(data.words);
+  assert.ok(forms.size>1000);
+  for(const [typo,target] of [...spellings,...forms]){
+    assert.ok(!Object.hasOwn(data.words,typo),typo);
+    assert.match(target,/^[a-zA-Z]+(?:'[a-z]+)?$/);
+    assert.ok(!spellings.has(target.toLowerCase()) && !forms.has(target.toLowerCase()),target);
+  }
+  for(const [typo,target] of forms){
+    assert.ok(Object.hasOwn(data.words,target),target);
+    assert.equal(engine.correct(typo).word,target,typo);
+  }
+});
+
+test('handles difficult spelling patterns without replacing personal choices',()=>{
+  for(const [typo,target] of Object.entries({
+    acheiving:'achieving',accomodated:'accommodated',acheivements:'achievements',
+    embarrasing:'embarrassing',reccomend:'recommend',definitley:'definitely',
+    comminly:'commonly',speeling:'spelling',llok:'look',bcak:'back',
+    contniue:'continue',enviroment:'environment',syens:'science',garij:'garage',libree:'library'
+  })){
+    assert.equal(engine.correct(typo).word,target,typo);
+    assert.equal(engine.correct(typo,'','',{keep:[typo]}).word,typo);
+    assert.equal(engine.correct(typo,'','',{pairs:{[typo]:'example'}}).word,'example');
+  }
+});
+
+test('recognises common negative endings and avoids silently reversing the meaning',()=>{
+  for(const [typo,target] of Object.entries({
+    couldn:"couldn't",shoulndt:"shouldn't",wouldny:"wouldn't",dosent:"doesn't",didtn:"didn't"
+  }))assert.equal(engine.correct(typo,'they ',' do that').word,target);
+  for(const word of ['can','cant','cany','canr','don','won','haven','didn','wasn','isn','hasn','aren'])
+    assert.equal(engine.correct(word,'they ',' do that').word,word);
+});
+
+test('protects names, shorthand, variants and correct words in a strong phrase',()=>{
+  for(const word of ['Giirl','giirl','obvs','dyspraxia','math','selfie','colour','color','neighbour','neighbor',
+    'Holliday','Grammer','Searcy','Publix','Greta','nor','no','were','form','hear','there','word','night','nite'])
+    assert.equal(engine.correct(word,'good ',' home').word,word);
+  for(const [word,before,after,target] of [
+    ['wud','I ',' like','would'],['kud','',' you','could'],['agen','try ','','again'],['thak','',' you','thank'],
+    ['moring','in the ','','morning'],['wolking','we were ',' home','walking']
+  ]){
+    assert.equal(engine.correct(word).word,word);
+    assert.equal(engine.correct(word,before,after).word,target);
+    assert.equal(engine.correct(word,before,after,{keep:[word]}).word,word);
+  }
+});
 console.log(`Dictionary ready: ${engine.dictionarySize} words, ${engine.phraseCount} phrases, ${Math.round(performance.now()-start)} ms initialization`);
 
 test('bundled dictionary corrects unseen school and everyday misspellings',()=>{

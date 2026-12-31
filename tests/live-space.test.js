@@ -77,6 +77,46 @@ test('the writing box fixes words on Space and learns from normal edits',async t
     type('thims ust ');
     assert.equal(input.value,'this just ');
 
+    for (const [typed,expected] of [
+      ['competel','complete'],['witneesds','witnessed'],['originatwr','originated'],
+      ['cotast','contrast'],['ecnds','seconds'],['whrby','whereby'],['passcode','passcode'],
+      ['modeling','modeling'],['catalog','catalog'],['originator','originator'],
+      ['file sysm','file system'],['this dvce','this device'],['disctree','disctree'],['initiars','initials']
+    ]) {
+      clear();
+      type(typed);
+      assert.equal(input.value,typed);
+      type(' ');
+      assert.equal(input.value,expected+' ');
+      assert.equal(input.selectionStart,input.value.length);
+    }
+
+    for (const [typed,expected] of [
+      ['thst','that'],['rocket thst','rocket that'],['besy','best'],
+      ['the rocket thst landed safely','the rocket that landed safely'],
+      ['measure rocket thst','measure rocket thrust'],['the engine thst failed','the engine that failed'],
+      ['we measured the rocket thst','we measured the rocket thrust'],
+      ['I wsnt sure',"I wasn't sure"],['I wsnt there yesterday','I wsnt there yesterday'],
+      ['can yout phone me','can you phone me'],['can yout phone ring','can your phone ring'],
+      ['I wnt to learn','I want to learn'],['I want to school','I want to school'],
+      ['I wsnt to work tomorrow','I want to work tomorrow'],['yesterday I wsnt to work','yesterday I went to work'],
+      ['can yout help me','can you help me'],['I need yout help','I need your help'],
+      ['if so thsn we left','if so then we left'],['faster thsn before','faster than before'],
+      ['my frnds are','my friends are'],['the weahr was','the weather was'],
+      ['the bqll of','the ball of'],['the bsll and','the bsll and'],
+      ['the earth was','the earth was'],['the bill of','the bill of']
+    ]) {
+      clear();
+      type(typed+' ');
+      assert.equal(input.value,expected+' ');
+      assert.equal(input.selectionStart,input.value.length);
+    }
+    clear();
+    type('I wsnt to ');
+    assert.equal(input.value,'I wsnt to ');
+    type('school ');
+    assert.equal(input.value,'I went to school ');
+    assert.equal(input.selectionStart,input.value.length);
     clear();
     type('ikm');
     assert.equal(input.value,'ikm');
@@ -223,6 +263,26 @@ test('the writing box fixes words on Space and learns from normal edits',async t
     assert.equal(input.value,'I counted frty ');
     t.mock.timers.tick(4200);
 
+    clear();
+    type('the eathr ');
+    assert.equal(input.value,'the earth ');
+    type('was ');
+    assert.equal(input.value,'the weather was ');
+    getElementById('undo').dispatchEvent(new Event('click'));
+    assert.equal(input.value,'the eathr was ');
+    assert.equal(input.selectionStart,input.value.length);
+    t.mock.timers.tick(4200);
+
+    clear();
+    type('I wsnt to school ');
+    assert.equal(input.value,'I went to school ');
+    getElementById('undo').dispatchEvent(new Event('click'));
+    assert.equal(input.value,'I wsnt to school ');
+    assert.equal(input.selectionStart,input.value.length);
+    type('today ');
+    assert.equal(input.value,'I wsnt to school today ');
+    t.mock.timers.tick(4200);
+
     for(let i=0;i<2;i++){
       clear();
       type('recpet');
@@ -320,6 +380,75 @@ test('the writing box fixes words on Space and learns from normal edits',async t
     clear();
     type('enuff ');
     assert.equal(input.value,'enough ');
+    clear();
+    type('thak ');
+    assert.equal(input.value,'thak ');
+    type('you ');
+    assert.equal(input.value,'thank you ');
+    getElementById('undo').dispatchEvent(new Event('click'));
+    assert.equal(input.value,'thak you ');
+    type('thak you ');
+    assert.equal(input.value,'thak you thak you ');
+    type('thak you ');
+    assert.equal(input.value,'thak you thak you thank you ');
+    assert.equal(input.selectionStart,input.value.length);
+    clear();
+    type('we were wolking home. kud you try agen ');
+    assert.equal(input.value,'we were walking home. Could you try again ');
+    clear();
+    type('I couldn finish my assigment. my freind wud like to help ');
+    assert.equal(input.value,"I couldn't finish my assignment. My friend would like to help ");
+    clear();
+    type('my asignmnet');
+    assert.equal(input.value,'my asignmnet');
+    type(' ');
+    assert.equal(input.value,'my assignment ');
+    type('is about two epncil and a four leaf coevr ');
+    assert.equal(input.value,'my assignment is about two pencils and a four leaf clover ');
+    assert.equal(input.selectionStart,input.value.length);
+    assert.equal(getElementById('suggestions').hidden,true);
+    clear();
+    type('a coevr field ');
+    assert.equal(input.value,'a clover field ');
+    getElementById('undo').dispatchEvent(new Event('click'));
+    assert.equal(input.value,'a coevr field ');
+    clear();
+    type('we need to chek the answrs ');
+    assert.equal(input.value,'we need to check the answers ');
+    clear();
+    type('my homerk');
+    assert.equal(input.value,'my homerk');
+    type(' ');
+    assert.equal(input.value,'my homework ');
+    assert.equal(input.selectionStart,input.value.length);
+    assert.equal(getElementById('suggestions').hidden,true);
+    clear();
+    type('the higes ');
+    assert.equal(input.value,'the higes ');
+    type('level ');
+    assert.equal(input.value,'the highest level ');
+    assert.equal(input.selectionStart,input.value.length);
+    getElementById('undo').dispatchEvent(new Event('click'));
+    assert.equal(input.value,'the higes level ');
+    type('yet ');
+    assert.equal(input.value,'the higes level yet ');
+    clear();
+    type('wokin ');
+    assert.equal(input.value,'wokin ');
+    type('home ');
+    assert.equal(input.value,'walking home ');
+    clear();
+    type('wokin hard ');
+    assert.equal(input.value,'working hard ');
+    clear();
+    type('schoowklro');
+    assert.equal(input.value,'schoowklro');
+    type(' ');
+    assert.equal(input.value,'schoolwork ');
+    assert.equal(input.selectionStart,input.value.length);
+    assert.equal(getElementById('suggestions').hidden,true);
+    getElementById('undo').dispatchEvent(new Event('click'));
+    assert.equal(input.value,'schoowklro ');
   } finally {
     globalThis.fetch = originalFetch;
     delete globalThis.window;

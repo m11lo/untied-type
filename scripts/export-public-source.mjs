@@ -11,7 +11,7 @@ const files=[
   '.gitignore','.gitattributes','.github/dependabot.yml','.github/workflows/security.yml',
   'README.md','SECURITY.md','LICENSE','package.json','docs/security-release.md','docs/native-input-design.md','docs/preview.md',
   ...publicAssets.map(name=>`dist/${name}`),'dist/_headers',
-  'scripts/prepare-data.mjs','scripts/prepare-phonetics.mjs','scripts/serve.mjs','scripts/export-public-source.mjs',
+  'scripts/prepare-data.mjs','scripts/prepare-phonetics.mjs','scripts/prepare-windows-pairs.mjs','scripts/serve.mjs','scripts/export-public-source.mjs',
   'scripts/web-security.mjs','scripts/verify-deployment.mjs','scripts/release-inventory.mjs','scripts/release-privacy.mjs',
   'tests/release-privacy.test.js',
   'tests/data.test.js','tests/editor.test.js','tests/engine.test.js','tests/live-space.test.js','tests/profile.test.js','tests/typing-patterns.test.js','tests/security.test.js',

@@ -2,6 +2,10 @@
 
 ## Windows autocorrect list
 
+The desktop preview contains 9,000 exact spelling pairs. These cover common school words, spelling by sound, missed or doubled letters, swapped letters and nearby keys. A given typo always has the same built-in replacement in this mode. For example, `tryping` maps to `typing` even when you meant `trying`. Save an override or choose **Keep spelling** in the desktop manager for a different preference.
+
+Run `npm run check:windows-list` to verify the generated table. After reviewing changes to the common spelling rules, use `node scripts/prepare-windows-pairs.mjs --write` to refresh it and rerun `windows/test-personal-words.ps1`. The generator reads only the project dictionary and rules. Review new entries for names, regional spellings and shorthand before release.
+
 On an English (US) Windows account, the desktop manager can supply spelling replacements to applications that use [Windows autocorrect](https://learn.microsoft.com/en-us/windows/win32/intl/about-the-spell-checker-api). Open the desktop manager and turn the switch on to opt in. Existing switch preferences are preserved. Try typing `thims` followed by Space in a plain text Notepad document with autocorrect enabled. The manager can stay closed. A program that only underlines errors or uses its own spelling service may ignore replacements.
 
 The manager writes a separate UTF-16LE file at `%APPDATA%\Microsoft\Spelling\en-US\UntiedType-en-US.acl`. It includes common typos and desktop corrections, excluding entries marked **Keep spelling**. Those entries suppress our replacements only. The file contains readable spelling pairs. Windows and apps using its spelling service can access them. A managed Windows profile may roam. Avoid putting secrets in saved words. Untied Type does not see keystrokes or field contents in this mode. The app you're typing into controls whether its spelling service runs in any particular field.

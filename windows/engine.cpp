@@ -4,9 +4,14 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <initializer_list>
 
 namespace flowwrite {
 namespace {
+
+bool among(std::string_view word,std::initializer_list<std::string_view> choices) {
+    return std::ranges::find(choices,word)!=choices.end();
+}
 
 bool letter(wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z'); }
 bool gap(wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L'\n'; }
@@ -130,6 +135,20 @@ std::string consonants(std::string value) {
     return value;
 }
 
+bool one_missing(std::string_view input,std::string_view target) {
+    if(target.size()!=input.size()+1) return false;
+    std::size_t i=0;
+    while(i<input.size() && input[i]==target[i])++i;
+    return input.substr(i)==target.substr(i+1);
+}
+
+bool two_missing(std::string_view input,std::string_view target) {
+    if(target.size()!=input.size()+2)return false;
+    std::size_t i=0;
+    for(char c:target)if(i<input.size() && c==input[i])++i;
+    return i==input.size();
+}
+
 std::string spelling_shape(std::string_view word) {
     std::string shape;
     for (std::size_t i = 0; i < word.size(); ++i) {
@@ -235,7 +254,30 @@ Engine::Engine(std::istream& source) {
             if (frequency>=250000) by_letter_order_[letter_order(key)].push_back(key);
             if (key.size()>=5 && frequency>=250000) spelling_shapes_[spelling_shape(key)].push_back(key);
         } else if (kind == "pair") phrases_.emplace(std::move(key), frequency);
+        else if (kind == "hint" && valid_word(value) && frequencies_.contains(key) && frequencies_.contains(value)) {
+            if(after_word_[key].size()<32) after_word_[key].push_back(value);
+            if(before_word_[value].size()<32) before_word_[value].push_back(key);
+        }
+        else if (kind == "spoken-hint" && frequencies_.contains(value) && !frequencies_.contains(key))
+            spoken_hints_.emplace(std::move(key),std::move(value));
+        else if (kind=="reading" && !frequencies_.contains(key) && reviewed_readings_.size()<1024) {
+            std::vector<std::string> readings;
+            std::size_t start=0;
+            while(true){
+                const auto end=value.find(',',start);
+                auto choice=value.substr(start,end-start);
+                if(readings.size()>=4 || !valid_word(choice) || !frequencies_.contains(choice))break;
+                readings.push_back(std::move(choice));
+                if(end==std::string::npos){
+                    reviewed_readings_.emplace(std::move(key),std::move(readings));
+                    break;
+                }
+                start=end+1;
+            }
+        }
         else if (kind == "fix" && valid_replacement(value)) common_.emplace(std::move(key), std::move(value));
+        else if (kind == "ending" && key.size()<=6 && valid_word(value,6) && endings_.size()<32)
+            endings_.emplace_back(std::move(key),std::move(value));
         else if (kind == "pronunciation" && key.size() <= 24 && !value.empty() && valid_phone(value)) sound_index_.add(std::move(key),std::move(value));
         else if (kind == "sound-rule") {
             const auto separator=value.find('\t');
@@ -244,6 +286,7 @@ Engine::Engine(std::istream& source) {
             if (position == "any" || position == "start" || position == "end" || position == "soft" || position == "silent-end")
                 sound_index_.add_rule(std::move(key), value.substr(0,separator), position);
         }
+        else if (kind == "name") possible_names_.insert(std::move(key));
         else if (kind == "keep") keep_.insert(std::move(key));
         else if (kind == "abbreviation") abbreviations_.insert(std::move(key));
         else if (kind == "contraction" && valid_replacement(value)) contractions_.emplace(std::move(key), std::move(value));
@@ -303,6 +346,28 @@ unsigned Engine::extra_key_evidence(std::string_view from, std::string_view to) 
         best=std::max(best,evidence);
     }
     return best;
+}
+
+// Mirror combinedEvidence in the editor. Call only for verified two-edit
+// candidates, using the swaps already computed for the typed token.
+double Engine::combined_evidence(const std::string& word,const std::string& target,
+                                 const std::unordered_set<std::string>& switched) const {
+    if(target.size()==word.size()+1){
+        for(const auto& swap:switched)if(one_missing(swap,target))return 2.65;
+        for(std::size_t i=0;i<target.size();++i)
+            if(nearby_key_change(word,target.substr(0,i)+target.substr(i+1)))return .85;
+    }else if(word.size()==target.size()+1){
+        for(const auto& swap:switched)if(extra_key_evidence(swap,target))return 2;
+    }else if(word.size()==target.size()){
+        for(const auto& swap:switched){
+            if(nearby_key_change(swap,target))return 1.7;
+            std::size_t j=0;
+            while(j<swap.size() && swap[j]==target[j])++j;
+            if(j<swap.size() && ((j && swap[j]==swap[j-1]) || (j+1<swap.size() && swap[j]==swap[j+1])) &&
+               std::string_view(swap).substr(j+1)==std::string_view(target).substr(j+1))return 1.7;
+        }
+    }else if(two_missing(word,target))return .95;
+    return 0;
 }
 
 unsigned long long Engine::phrase_count(const std::string& phrase) const {
@@ -384,8 +449,78 @@ std::optional<std::string> Engine::correct_two_letters(const std::string& word, 
     return {};
 }
 
+// Match only readings supported by the letters. An empty result string
+// leaves a nonword open until more words arrive. nullopt uses normal scoring.
+std::optional<std::string> Engine::sentence_reading(const std::string& word,
+        const std::vector<std::string>& preceding, const std::string& left, const std::string& right,
+        const std::string& next, const std::string& later) const {
+    if(word.size()!=3 && word.size()!=4)return std::nullopt;
+    const auto fits=[&](std::string_view target){
+        return word.size()==3 ? one_missing(word,target) : nearby_key_change(word,target);
+    };
+    if(fits("than") && fits("then")){
+        if(among(left,{"and","back","by","just","only","since","until"}) ||
+           (preceding.size()>=2 && preceding[preceding.size()-2]=="if" && left=="so"))return "then";
+        if((preceding.size()>=2 && among(preceding[preceding.size()-2],{"more","less"})) ||
+           (left.ends_with("er") && phrase_count(left+" than")) ||
+           among(left,{"more","less","worse","rather","other","taller","clearer","cleaner","quicker",
+               "heavier","easier","slower","sooner","cheaper"}))return "than";
+    }
+    if(fits("want") && fits("went")){
+        if(among(left,{"will","would","might","may","do","did","don't","didn't"}))return "want";
+        if(!among(left,{"i","we","they","you","he","she","it"}))return std::nullopt;
+        if(right.empty())return "";
+        const bool could_be_negative=one_missing(word,"wasnt") && among(left,{"i","he","she","it"});
+        // "went there" and "wasn't there" have opposite meanings.
+        if(could_be_negative && right=="there")return "";
+        if(among(right,{"home","there","away","back","out","upstairs","downstairs","shopping"}))return "went";
+        if(could_be_negative &&
+           (among(right,{"sure","ready","able","clear","happy","wrong","easy","well","late","available","at","here"}) ||
+            (right.ends_with("ing") && frequencies_.contains(right) && (phrase_count("was "+right) || right=="raining"))))
+            return "wasn't";
+        if(right!="to")return std::nullopt;
+        for(std::size_t i=preceding.size()>4?preceding.size()-4:0;i<preceding.size();++i){
+            if(preceding[i]=="yesterday" || (preceding[i]=="last" && i+1<preceding.size() &&
+                among(preceding[i+1],{"night","week","month","year"})))return "went";
+        }
+        // "to" alone fits a destination and an infinitive. Wait for a clue.
+        if(next.empty())return "";
+        if(later=="yesterday" || among(left,{"he","she","it"}))return "went";
+        if(next=="work")return later=="tomorrow"?"want":"";
+        if(among(next,{"the","a","an","my","our","his","her","their","your","school","class",
+            "college","university","bed","church","town","hospital"}))return "went";
+        if(phrase_count("can "+next) || phrase_count("will "+next) || phrase_count("should "+next) ||
+           phrase_count("please "+next) || among(next,{"study","finish","swim","dance","sleep"}))return "want";
+        if(phrase_count("at "+next) || phrase_count("in "+next))return "went";
+        return "";
+    }
+    if(word.starts_with("you") && nearby_key_change(word,"your")){
+        const auto question=among(left,{"can","could","would","will","shall","should","do","did","are","were","have"});
+        const auto object=among(left,{"met","saw","see","told","asked","heard","called","miss","love"});
+        if(right.empty() && (question || object || among(left,{"think","know","said","hope","that","if","when"})))return "";
+        if((question || object) && among(right,{"today","yesterday","tomorrow","here","there","again","at","in","on"}))
+            return "you";
+        if(question && among(right,{"phone","message","text","email"})){
+            if(next.empty())return "";
+            if(among(next,{"me","him","her","them","us","my","your","their","our"}))return "you";
+            if(phrase_count(left+" "+next) || among(next,{"ring","receive","charge","connect"}))return "your";
+            return "";
+        }
+        if(among(right,{"are","were","have","will","would","can","could","should","need","know"}) ||
+           (question && (right=="sure" || phrase_count("can "+right) || phrase_count("please "+right))))return "you";
+        if(phrase_count("your "+right) || among(right,{"homework","name","notes","teacher","sister","brother","classmates"}))
+            return "your";
+        if(right.empty())for(char ch='a';ch<='z';++ch){
+            const auto longer=frequencies_.find(word+ch);
+            if(longer!=frequencies_.end() && longer->second>=1500000)return "";
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<std::string> Engine::correct(std::string word, const std::vector<std::string>& preceding,
-                                           std::string right, std::wstring_view original) const {
+                                           std::string right, std::wstring_view original, bool sentence_start,
+                                           const std::string& second, const std::string& third) const {
     if (word.empty() || personal_keep_.contains(word)) return {};
     if (const auto fix=personal_.find(word); fix!=personal_.end()) return fix->second;
     if (word.size() > 30) return {};
@@ -397,12 +532,88 @@ std::optional<std::string> Engine::correct(std::string word, const std::vector<s
     if (const auto fix=contractions_.find(word); fix!=contractions_.end() && !all_caps) return fix->second;
     if (keep_.contains(word)) return {};
     if (const auto fix=hyphens_.find(word); fix!=hyphens_.end()) return fix->second;
-    if (const auto fix = common_.find(word); fix != common_.end()) return fix->second;
-    if (word.find('\'')!=std::string::npos) return {};
     const auto lower=lowercase_input(original);
-    const auto title_name=word.size()<7 && !lower && lowercase_input(original.substr(1));
+    if(!lower && possible_names_.contains(word))return {};
+    const auto title_name=!lower && lowercase_input(original.substr(1));
     auto left = previous;
     if (left == "im" || left == "i'm") left = "am";
+    if(const auto fix=common_.find(word); fix!=common_.end() && fix->second.ends_with("n't"))return fix->second;
+    // At a full stop the first pass may already have capitalized a pending
+    // spelling. Only reconsider these known ambiguous forms with a next word.
+    const bool waiting=word=="tryping" || word=="thak" || word=="moring" || word=="helo" || word=="wolking";
+    const bool revisit=title_name && sentence_start && !right.empty() &&
+        (waiting || spoken_hints_.contains(word) || reviewed_readings_.contains(word) ||
+            (word.starts_with("you") && nearby_key_change(word,"your")));
+    if((lower||revisit) && word.size()>=3 && word.find('\'')==std::string::npos){
+        const auto includes=[](const auto& table,const auto& neighbour,const auto& candidate){
+            const auto it=table.find(neighbour);
+            return it!=table.end() && std::ranges::find(it->second,candidate)!=it->second.end();
+        };
+        if(const auto found=reviewed_readings_.find(word);found!=reviewed_readings_.end()){
+            const auto& readings=found->second;
+            if(readings.size()==1)return readings.front();
+            std::optional<std::string> choice;
+            for(const auto& candidate:readings){
+                if(!includes(after_word_,left,candidate) && !includes(before_word_,right,candidate))continue;
+                if(choice)return {};
+                choice=candidate;
+            }
+            return choice;
+        }
+        if(!common_.contains(word)){
+            const auto reading=sentence_reading(word,preceding,left,right,second,third);
+            if(reading && reading->empty())return {};
+            if(reading && frequencies_.contains(*reading))return reading;
+        }
+        std::unordered_set<std::string> options,combined;
+        const auto heard=spoken_hints_.find(word);
+        const auto consider=[&](const auto& table,const auto& neighbor) {
+            const auto matches=table.find(neighbor);
+            if(matches==table.end())return;
+            for(const auto& candidate:matches->second){
+                if(candidate.size()<4)continue;
+                const auto edits=distance(word,candidate);
+                if((heard!=spoken_hints_.end() && heard->second==candidate) || edits==1)options.insert(candidate);
+                else if(word.size()>=4 && edits==2 && (two_missing(word,candidate) ||
+                        (word.size()>=5 && candidate.size()==word.size()+1 && combined_evidence(word,candidate,swaps(word))>=2.5)))
+                    combined.insert(candidate);
+            }
+        };
+        consider(after_word_,left);
+        consider(before_word_,right);
+        if(options.size()==1)return *options.begin();
+        if(options.empty() && combined.size()==1){
+            const auto& local=*combined.begin();
+            // A familiar pair alone cannot outweigh a relative clause.
+            if(two_missing(word,local)){
+                const std::size_t offset=preceding.size()>=2 && preceding[preceding.size()-2]=="the"?3:2;
+                const bool measured=preceding.size()>=offset && among(preceding[preceding.size()-offset],
+                    {"measure","measured","measuring","calculate","calculated","increase","increased",
+                     "reduce","reduced","adjust","monitor","maximum","minimum"});
+                const bool anchored=includes(after_word_,left,local);
+                if(!anchored || (!measured && !includes(before_word_,right,local))){
+                    const auto expansion=frequencies_.find(local);
+                    for(const auto link:{"that","which","when","where","who","whose"}){
+                        if(!nearby_key_change(word,link))continue;
+                        const auto found=frequencies_.find(link);
+                        if(found!=frequencies_.end() && expansion!=frequencies_.end() &&
+                            found->second>expansion->second)return link;
+                    }
+                }
+            }
+            return local;
+        }
+        // Keep ambiguous typos available for the next Space. A committed
+        // dictionary word is never replaced by a later guess.
+        if(heard!=spoken_hints_.end() || (right.empty() && waiting))return {};
+    }
+    if (const auto fix = common_.find(word); fix != common_.end()) return fix->second;
+    if (word.find('\'')!=std::string::npos || (all_caps && word.size()<=5)) return {};
+    for(std::size_t i=2;i<word.size();++i){
+        if(word[i]!=word[i-1] || word[i]!=word[i-2] || std::string_view("aeiouyh").find(word[i])==std::string_view::npos)continue;
+        if(word.size()<5 || !frequencies_.contains(word.substr(0,i)+word.substr(i+1)))return {};
+        break;
+    }
     if (word.size() < 2 || (word.size()==3 && all_caps)) return {};
     if (word.size()==2) return lower ? correct_two_letters(word,left,right) : std::nullopt;
     if (lower || (original.front()==L'I' && lowercase_input(original.substr(1)))) {
@@ -417,6 +628,22 @@ std::optional<std::string> Engine::correct(std::string word, const std::vector<s
         if (contractions.size()==1) return *contractions.begin();
     }
     if (word.size()>=4 && !missing_space(word).empty()) return {};
+    if(lower && word.size()>=5){
+        std::string choice;
+        for(const auto& [typed,ending]:endings_){
+            if(!word.ends_with(typed))continue;
+            const auto stem=word.substr(0,word.size()-typed.size());
+            if(typed=="ys" && (std::string_view("aeiou").find(stem.back())!=std::string_view::npos ||
+                !frequencies_.contains(stem+'y')))continue;
+            if(typed=="ly" && !frequencies_.contains(stem+"al"))continue;
+            if(typed=="ane" && stem.size()<3)continue;
+            const auto target=frequencies_.find(stem+ending);
+            if(target==frequencies_.end() || target->second<500000)continue;
+            if(!choice.empty() && choice!=target->first){choice.clear();break;}
+            choice=target->first;
+        }
+        if(!choice.empty())return choice;
+    }
     if (!title_name && word.ends_with("icly")) {
         const auto suffix=word.substr(0,word.size()-2)+"ally";
         if (frequencies_.contains(suffix)) return suffix;
@@ -482,6 +709,22 @@ std::optional<std::string> Engine::correct(std::string word, const std::vector<s
     const auto ordinary_candidates=candidates;
     const auto sound_matches=sound_index_.candidates(word,frequencies_,distance);
     for (const auto& [candidate,_] : sound_matches) candidates.insert(candidate);
+    std::unordered_set<std::string> omissions;
+    const auto singular=frequencies_.find(word.substr(0,word.size()-1));
+    const bool possible_plural=word.ends_with('s') && singular!=frequencies_.end() && singular->second>=common_swap_frequency;
+    if(word.size()>=4 && !has_common_swap && !possible_plural && (word.size()>4 || word.find_first_of("aeiou")!=std::string::npos)){
+        for(const auto& item:candidates){
+            const auto count=frequencies_.at(item);
+            if((count>=common_swap_frequency && nearby_key_change(word,item)) ||
+               (count>=5000000 && extra_key_evidence(word,item)) ||
+               (count>=250000000 && item.size()==word.size() && distance(word,item)==1)){
+                omissions.clear();
+                break;
+            }
+            if(count>=(word.size()==4?15000000ULL:1500000ULL) && one_missing(word,item) &&
+                (word.size()>4 || (word.front()==item.front() && !item.starts_with(word))))omissions.insert(item);
+        }
+    }
     std::string best;
     double best_score = -100, second_score = -100, best_context = 0;
     std::string spoken;
@@ -515,7 +758,8 @@ std::optional<std::string> Engine::correct(std::string word, const std::vector<s
         const auto left_pair=phrase_count(left+' '+candidate), right_pair=phrase_count(candidate+" "+right);
         const auto right_context = std::max(std::log10(1.0 + right_pair), std::log10(1.0 + right_count) - 1.2);
         const bool indirect=!moves && edits>1;
-        const auto context_weight=indirect && common_insertion && !(left_pair && right_pair) ? .35 : indirect && has_common_swap ? .5 : 1;
+        const auto context_weight=indirect && !omissions.empty() && !(left_pair && right_pair) ? .27 :
+            indirect && common_insertion && !(left_pair && right_pair) ? .35 : indirect && has_common_swap ? .5 : 1;
         const auto context=context_weight*(.55*std::log10(1.0+left_pair)+(moves?.8:.55)*right_context);
         const auto ratio = word.size() >= 5 && context >= 3.5 ? .4 : .34;
         const auto ordinary_match=ordinary_candidates.contains(candidate) && (moves || (shape_match&&edits<=4) ||
@@ -530,7 +774,10 @@ std::optional<std::string> Engine::correct(std::string word, const std::vector<s
         const auto extra_bonus=extra_key && (frequency>=25000000 || context>=3.5) ? 1.15+.35*extra_key : 0;
         const auto base_score = -edit_cost + .3 * std::log10(1.0 + frequency) + context + adjacency +
                            (word_consonants == consonants(candidate) ? .25 : 0) + (!moves && switched.contains(candidate) ? .8 : 0) + preference;
-        if (ordinary_match) spelling_scores.push_back({candidate,base_score,base_score+extra_bonus,context,frequency,edits,extra_key,moves,adjacency>0,shape_match});
+        const auto interior=candidate.starts_with(word)||candidate.ends_with(word)?0:.28;
+        const auto completion=omissions.contains(candidate) ? .26+interior+
+            std::min(.95,.48*std::log10(frequency/1500000.0))+(omissions.size()==1?.26:0) : 0;
+        if (ordinary_match) spelling_scores.push_back({candidate,base_score,base_score+extra_bonus+completion,context,frequency,edits,extra_key,moves,adjacency>0,shape_match});
         if(phonetic){
             const auto score_by_sound=.52*std::log10(1.0+frequency)-1.2-.35-.18*edits-.28*sound->second+context+preference;
             if(score_by_sound>spoken_score){
@@ -576,7 +823,394 @@ std::optional<std::string> Engine::correct(std::string word, const std::vector<s
     const auto short_match=word.size()==3 && best_distance==1 &&
         (best==default_word || (best_context>=3.5 && margin>=(!default_word.empty()?.25:1.2)) ||
          (best_extra>0 && frequency>=25000000 && margin>=.7));
-    const bool reliable=!best.empty() && (!title_name||safe_title_swap) &&
+    std::optional<std::string> alternative;
+    if(lower && word.size()>=7 && word.size()<=20 && !best_context && !best_moves && !best_shape &&
+       std::ranges::none_of(spelling_scores,[](const auto& item){return item.edits==1;})){
+        alternative=uncommon_spelling(word,switched);
+        if(alternative && spelling_shape(word)==spelling_shape(*alternative))return alternative;
+    }
+    const auto combined_choice=[&]() -> const ScoredSpelling* {
+        if(!lower || best.empty() || word.size()<5 || word.size()>23 || best_shape)return nullptr;
+        if(word.size()<=6 && word.find_first_of("aeiou")==std::string::npos)return nullptr;
+        if(best_moves==1 || best_moves==2){
+            static const std::unordered_set<std::string> quantities{"two","three","four","five","many","several","both"};
+            if(quantities.contains(left)){
+                for(const auto& item:spelling_scores)
+                    if(item.edits==2 && item.candidate==best+'s' && item.frequency*6>=frequency)return &item;
+            }
+            if(best_moves==1)return nullptr;
+        }
+        const auto clear=spelling_scores.size()==1 || margin>=.35;
+        if(best_distance==1 && (best_context || best.size()>word.size() || spoken==best ||
+            (clear && (spelling_scores.front().nearby || best_extra || (frequency>=5000000 && best.size()==word.size())))))return nullptr;
+        const ScoredSpelling* first=nullptr;
+        double score=-100,runner=-100,clue_for_best=0;
+        for(const auto& item:spelling_scores){
+            if(item.edits!=2 || item.moves || item.frequency<900000)continue;
+            const auto clue=combined_evidence(word,item.candidate,switched);
+            if(!clue)continue;
+            const auto weight=clue+.48*std::log10(item.frequency/1000000.0)+item.context;
+            if(weight>score){runner=score;score=weight;first=&item;clue_for_best=clue;}
+            else runner=std::max(runner,weight);
+        }
+        if(!first || score-runner<(clue_for_best>=2.5?.12:.35))return nullptr;
+        if(best_distance==1 && (clue_for_best<2.5 || frequency>first->frequency*(clear?1.5:3)))return nullptr;
+        if(best_context>first->context)return nullptr;
+        const bool different=first->candidate!=best;
+        if(different && clear && ((best_moves==2 && frequency>=10000000) ||
+            (spoken==best && first->frequency<frequency*8)))return nullptr;
+        const bool intact_edges=word.front()==first->candidate.front() && word.back()==first->candidate.back();
+        if(clue_for_best<1 && runner==-100 && best_distance>1 && !best_moves && first->frequency>=1000000 &&
+           (word.size()>=6 || intact_edges) && std::ranges::none_of(spelling_scores,[](const auto& item){return item.edits==1;}) &&
+           (!different || !sound_matches.contains(best)) &&
+           (spoken.empty() || spoken==first->candidate || spoken_distance>2))return first;
+        if(clue_for_best<2.5 && different && (best_moves || frequency>first->frequency*4))return nullptr;
+        if(!spoken.empty() && spoken!=first->candidate && spoken_distance<=1 &&
+           frequencies_.at(spoken)>=first->frequency && (spoken_edits<=2 || clue_for_best<2))return nullptr;
+        if(clue_for_best<2.5 && word.size()<7 && different && score<2.15)return nullptr;
+        if(clue_for_best<2.5 && different && spoken==best)return nullptr;
+        if(score<(word.size()==5?2.45:word.size()==6?1.45:1.1))return nullptr;
+        return first;
+    };
+    // Mirror recoverEnding. A unique anagram must preserve the first half.
+    // In particular, an accidental extra letter is a simpler explanation
+    // than moving it to the end of the word to make a plural.
+    const auto recover_ending=[&](const std::optional<std::string>& proposed,bool expansion) -> std::optional<std::string> {
+        if(word.size()<6)return {};
+        const auto prefix=word.substr(0,(word.size()+1)/2);
+        const auto disputed_ending=[&](const std::string& choice){
+            return choice.back()!=word.back() && std::ranges::any_of(spelling_scores,[&](const auto& item){
+                return item.frequency>=1500000 && item.candidate!=choice && item.candidate.size()==word.size() &&
+                       item.candidate.compare(0,word.size()-1,choice,0,word.size()-1)==0;
+            });
+        };
+        if(word.size()>=8 && !proposed && !best_context && best_moves && best.starts_with(prefix) && frequency>=1500000 &&
+           std::ranges::none_of(spelling_scores,[&](const auto& item){
+               return item.edits==1 && (!expansion || item.frequency*4>=frequency);
+           })){
+            const auto group=by_letter_order_.find(letter_order(word));
+            if(group!=by_letter_order_.end() && std::ranges::none_of(group->second,[&](const auto& value){
+                return value!=best && value.starts_with(prefix) && frequencies_.at(value)>=900000;
+            }))return best;
+        }
+        const ScoredSpelling* single=nullptr;
+        const ScoredSpelling* current=nullptr;
+        for(const auto& item:spelling_scores){
+            if(item.edits==1){
+                if(single)return {};
+                single=&item;
+            }
+            if(proposed && item.candidate==*proposed)current=&item;
+        }
+        // An adjacent-key pair at the end can be more plausible than one
+        // distant substitution for a rarer word with the same stem.
+        if(!proposed && word.size()>=8 && single && !single->nearby && single->frequency<2000000 &&
+           single->candidate.size()==word.size() && single->candidate.back()==word.back() &&
+           spoken.empty() && !best_context){
+            const auto stem=word.substr(0,word.size()-2);
+            const auto adjacent=[&](const std::string& value,std::size_t i){
+                const auto keys=keyboard_.find(word[i]);
+                return keys!=keyboard_.end() && keys->second.find(value[i])!=std::string::npos;
+            };
+            const std::string* ending=nullptr;
+            for(const auto& item:spelling_scores){
+                const auto& value=item.candidate;
+                if(item.frequency<=single->frequency || value.size()!=word.size() || !value.starts_with(stem) ||
+                   !adjacent(value,word.size()-2) || !adjacent(value,word.size()-1))continue;
+                if(ending){ending=nullptr;break;}
+                ending=&value;
+            }
+            if(ending && single->candidate.starts_with(stem)){
+                const auto& value=single->candidate;
+                if(value.ends_with('s') && frequencies_.contains(value.substr(0,value.size()-1)))return value;
+                return *ending;
+            }
+        }
+        if(word.size()>=8 && !single && (!proposed || (current && current->edits==2 && !current->moves &&
+           !current->shape && !current->context && combined_evidence(word,*proposed,switched)<1.7))){
+            const auto group=by_letter_order_.find(letter_order(word));
+            if(group!=by_letter_order_.end()){
+                const std::string* match=nullptr;
+                for(const auto& candidate:group->second){
+                    if(!candidate.starts_with(prefix) || frequencies_.at(candidate)<900000)continue;
+                    if(match){match=nullptr;break;}
+                    match=&candidate;
+                }
+                if(match && frequencies_.at(*match)>=1500000 && !disputed_ending(*match))return *match;
+            }
+        }
+        if(proposed || expansion || best_context || spoken_context)return {};
+        if(std::ranges::any_of(spelling_scores,[&](const auto& item){
+            return item.edits==2 && combined_evidence(word,item.candidate,switched)>0;
+        }))return {};
+        const auto sound_agrees=[&](const std::string& value){
+            return spoken.empty() || spoken_distance>2 || spoken==value;
+        };
+        if(single){
+            const auto& candidate=single->candidate;
+            if(candidate==best && !single->moves && single->frequency>=1500000 && candidate.size()==word.size() &&
+               candidate.front()==word.front() && candidate.back()==word.back() && sound_agrees(candidate))return candidate;
+            return {};
+        }
+        if(word.size()<8)return {};
+        const std::string* choice=nullptr;
+        unsigned score=0;
+        bool tied=false;
+        for(const auto& candidate:ordinary_candidates){
+            if(candidate.size()!=word.size() || !candidate.starts_with(prefix) || frequencies_.at(candidate)<1500000)continue;
+            unsigned changes=0,nearby=0;
+            for(std::size_t i=prefix.size();i<word.size();++i){
+                if(candidate[i]==word[i])continue;
+                if(++changes>2)break;
+                const auto keys=keyboard_.find(word[i]);
+                if(keys!=keyboard_.end() && keys->second.find(candidate[i])!=std::string::npos)++nearby;
+            }
+            if(changes!=2 || !nearby)continue;
+            if(nearby>score){choice=&candidate;score=nearby;tied=false;}
+            else if(nearby==score)tied=true;
+        }
+        // Let the typed length resolve frequency ties between regional variants.
+        const bool top=choice && std::ranges::any_of(spelling_scores,[&](const auto& item){
+            return item.candidate==*choice && item.score==best_score;
+        });
+        if(choice && !tied && !disputed_ending(*choice) && sound_agrees(*choice) &&
+           (score==2 || (top && (spoken.empty() || *choice==spoken))))return *choice;
+        return {};
+    };
+    // Mirror recoverWord in the editor. Look for an ordered completion
+    // inside the existing index, even for four-letter inputs with a normal
+    // edit limit of one. No new vocabulary or user history is needed.
+    const auto finish=[&](std::optional<std::string> proposed) -> std::optional<std::string> {
+        if(!lower || word.size()<4 || word.size()>22)return proposed;
+        bool shorthand=false;
+        if(word.size()<=6 && word.find_first_of("aeiou")==std::string::npos){
+            shorthand=word.find('y')!=std::string::npos;
+            for(std::size_t i=2;i<word.size();++i)
+                if(word[i]==word[i-1] && word[i]==word[i-2])shorthand=true;
+        }
+        const auto in_phrase=[&](const std::string& value){
+            return (!left.empty() && phrase_count(left+' '+value)) || (!right.empty() && phrase_count(value+' '+right));
+        };
+        const auto seen_recently=[&](const std::string& candidate){
+            const auto start=preceding.size()>10?preceding.size()-10:0;
+            for(auto i=start;i+1<preceding.size();++i)if(preceding[i]==candidate)return true;
+            return false;
+        };
+        const auto bridge=[&](const std::string& value){
+            return !left.empty() && !right.empty() && phrase_count(left+' '+value) && phrase_count(value+' '+right);
+        };
+        std::string expansion,phrase,recent,linked;
+        std::size_t linked_count=0;
+        unsigned long long most=0;
+        std::size_t count=0,supported=0,recent_count=0;
+        for(const auto& candidate:ordinary_candidates){
+            if(!two_missing(word,candidate))continue;
+            const auto n=frequencies_.at(candidate);
+            if(n<1500000)continue;
+            ++count;
+            if(n>most){most=n;expansion=candidate;}
+            if(in_phrase(candidate)){phrase=candidate;++supported;}
+            if(bridge(candidate)){linked=candidate;++linked_count;}
+            if(seen_recently(candidate)){recent=candidate;++recent_count;}
+        }
+        const auto supported_at=[&](unsigned long long limit){
+            if(supported!=1)return false;
+            const auto specific=[&](const std::string& neighbour){
+                const auto it=frequencies_.find(neighbour);
+                return it!=frequencies_.end() && it->second<limit;
+            };
+            return (specific(left) && phrase_count(left+' '+phrase)) ||
+                   (specific(right) && phrase_count(phrase+' '+right));
+        };
+        // A unique familiar phrase may supply two missing letters. Guard
+        // against another reading that also fits the phrase or keyboard.
+        if(supported_at(5000000000ULL) && (!proposed || (proposed->size()<=word.size() && !in_phrase(*proposed))) &&
+           (!shorthand || (!proposed && supported_at(1000000000) && word.find('y')!=std::string::npos)) &&
+           std::ranges::none_of(spelling_scores,[&](const auto& item){
+               if(item.candidate==phrase)return false;
+               return in_phrase(item.candidate) || item.moves || (item.edits==1 &&
+                   ((item.candidate.size()>word.size() && item.frequency*2>=frequencies_.at(phrase)) ||
+                    (proposed && item.candidate==*proposed && (item.extra || item.nearby || item.shape))));
+           }))return phrase;
+        if(shorthand){
+            if(count==1 && !proposed && spoken.empty() && word.size()>=5 && expansion.front()==word.front() &&
+               expansion.back()==word.back() && consonants(expansion)==word &&
+               std::ranges::none_of(spelling_scores,[&](const auto& item){
+                   return item.edits==1 || (item.edits==2 && item.candidate!=expansion &&
+                       combined_evidence(word,item.candidate,switched)>0);
+               }))return expansion;
+            return proposed;
+        }
+        // Use the two completed neighbours together. Keep the alternatives
+        // separate from the phrase count, which accepts just one neighbour.
+        if(!left.empty() && !right.empty()){
+            unsigned paired=0,keys=0;
+            bool slip=false,nearby=false,same_length=true,swapped=false,left_rival=false,right_rival=false;
+            const std::string* key=nullptr;
+            for(const auto& item:spelling_scores){
+                if(item.edits!=1)continue;
+                slip|=item.moves || item.extra;
+                swapped|=item.moves!=0;
+                left_rival|=phrase_count(left+' '+item.candidate)>0;
+                right_rival|=phrase_count(item.candidate+' '+right)>0;
+                nearby|=item.nearby;
+                if(!bridge(item.candidate))continue;
+                ++paired;
+                same_length&=item.candidate.size()==word.size();
+                if(item.nearby){++keys;key=&item.candidate;}
+            }
+            const auto distinctive=[&](const std::string& value){
+                const auto it=frequencies_.find(value);
+                return it!=frequencies_.end() && it->second<200000000;
+            };
+            const auto specific=left!=right && ((distinctive(left) && !left_rival) || (distinctive(right) && !right_rival));
+            if(!paired && linked_count==1 && ((!slip && !nearby) || (specific && !swapped)))return linked;
+            if(!slip && !linked_count && keys==1 && same_length &&
+               (word.find('s')==std::string::npos || key->find('s')!=std::string::npos || !bridge(*key+'s')))
+                return *key;
+        }
+        // A unique common adjacent key can win an otherwise close contest.
+        // Check for a frequent swap plus omission outside the usual one-edit
+        // limit for short words before replacing a four-letter fragment.
+        if(!proposed && !count && word.size()==4 && !spelling_scores.empty() &&
+           spelling_scores.front().nearby && frequency>=90000000 && !best_context && !spoken_context &&
+           std::ranges::none_of(spelling_scores,[&](const auto& item){
+               return item.candidate!=best && item.edits==1 &&
+                   (item.frequency>frequency*2 || (item.nearby && item.frequency>=1500000) ||
+                    ((item.moves || item.extra || item.candidate.size()>word.size()) && item.frequency>=5000000));
+           }) && std::ranges::none_of(ordinary_candidates,[&](const auto& value){
+               return value.size()==5 && frequencies_.at(value)>=25000000 &&
+                      combined_evidence(word,value,switched)>=2.5;
+           }))return best;
+        if(const auto ending=recover_ending(proposed,count>0))return ending;
+        if(!count)return proposed;
+        const ScoredSpelling* current=nullptr;
+        std::size_t singles=0;
+        bool strong_single=false,paired_single=false,rival=false,stronger_swap=false;
+        bool weak_single=true,key_slip=false,recent_rival=false;
+        unsigned other_slip=0,swap_count=0,common_singles=0;
+        double current_clue=0;
+        bool shorter_slip=false;
+        for(const auto& item:spelling_scores){
+            if(proposed && item.candidate==*proposed)current=&item;
+            if(item.edits==1){
+                ++singles;
+                const auto sound=sound_matches.find(item.candidate);
+                strong_single|=item.candidate.size()>word.size() || item.moves || item.nearby ||
+                               (sound!=sound_matches.end() && sound->second<=1) || item.frequency>=5000000;
+                weak_single&=item.candidate.size()<=word.size() && !item.moves &&
+                    (sound==sound_matches.end() || sound->second>1) && item.frequency*2<=most*(item.nearby || item.extra ? 2 : 3);
+                recent_rival|=item.moves || seen_recently(item.candidate);
+                key_slip|=item.nearby || item.extra;
+                if(item.frequency>=10000000)++common_singles;
+                paired_single|=in_phrase(item.candidate);
+            }
+            if(item.edits!=2 || item.candidate.size()==word.size()+2)continue;
+            const auto clue=combined_evidence(word,item.candidate,switched);
+            if(!clue)continue;
+            ++other_slip;
+            shorter_slip|=item.candidate.size()<word.size();
+            if(clue>=1.7)++swap_count;
+            if(&item==current)current_clue=clue;
+            if(clue>=1.7 ? item.frequency*8>most : item.frequency>most*8)rival=true;
+            if(clue>=1.7 && item.frequency*2>most)stronger_swap=true;
+        }
+        if(current && (current->shape || current->moves))return proposed;
+        if(count==1 && current && current->edits==2 && proposed->size()==word.size()-2 &&
+           word.starts_with(*proposed) && expansion.starts_with(*proposed) && expansion.ends_with(word.substr(word.size()-2)))
+            return expansion;
+        if(proposed && in_phrase(*proposed))return proposed;
+        // Compare whole error paths, retaining a direct key slip or sound
+        // match unless the unique ordered completion has stronger evidence.
+        const auto intact_fragment=[&](){
+            const bool competing_sound=!spoken.empty() && spoken!=expansion;
+            if(key_slip || std::ranges::any_of(spelling_scores,[&](const auto& item){
+                return item.edits==1 && (item.moves || item.candidate.size()>word.size());
+            }))return false;
+            if(!proposed){
+                if(other_slip)return !singles && spoken==expansion && shorter_slip;
+                if(!singles)return !competing_sound || spoken_distance>=2 ||
+                    ((spoken.size()<word.size() || (word.size()>=6 && spoken.size()==word.size())) &&
+                     word.back()!=word[word.size()-2]);
+                if(word.size()!=4 || word.front()==expansion.front() || singles<2 ||
+                   (competing_sound && spoken_distance<=2))return false;
+                bool shorter=word.back()==expansion.back(),same=true;
+                for(const auto& item:spelling_scores){
+                    if(item.edits!=1)continue;
+                    if(item.frequency>200000000 || item.candidate==spoken)return false;
+                    shorter&=item.candidate.size()<word.size();
+                    same&=item.candidate.size()==word.size() && item.candidate.back()==word.back();
+                }
+                return shorter || same;
+            }
+            if(!singles){
+                if(spoken==*proposed && spoken_distance>=2 && !swap_count)return true;
+                return current_clue==.85 && proposed->compare(0,2,word,0,2)!=0 &&
+                       (!competing_sound || spoken_distance>2);
+            }
+            if(!current || current->edits!=1 || proposed->size()>=word.size() || other_slip ||
+               current->frequency>=50000000 || word.starts_with(*proposed) || word.ends_with(*proposed) ||
+               (word.ends_with("ed") && proposed->ends_with("ed") && expansion.ends_with("ed")) ||
+               (competing_sound && spoken_distance<2))return false;
+            for(const auto& item:spelling_scores){
+                if(item.edits!=1)continue;
+                const auto sound=sound_matches.find(item.candidate);
+                if(sound!=sound_matches.end() && sound->second<=1)return false;
+            }
+            std::size_t i=0;
+            while(i<proposed->size() && word[i]==(*proposed)[i])++i;
+            return std::string_view("aeiou").find(word[i])==std::string_view::npos;
+        };
+        if(count==1 && !best_context && !spoken_context && !supported && intact_fragment())return expansion;
+        if((proposed && !current) || (current_clue && (current_clue>=1.7 || current->frequency>=most)))return proposed;
+        if(supported==1 && !paired_single){
+            const bool context=supported_at(1000000000);
+            if((context && !(current && current->edits==1 && current->frequency>=common_swap_frequency)) ||
+               (!current && !stronger_swap && (!singles || (!other_slip && count>1))))return phrase;
+        }
+        if((proposed && proposed->size()==word.size()+2) || best_context || spoken_context)return proposed;
+        if(!proposed && !supported && recent_count==1 && !recent_rival)return recent;
+        if(current){
+            const auto sound=sound_matches.find(current->candidate);
+            if(sound!=sound_matches.end() && sound->second<=2)return proposed;
+        }
+        if(count==1 && !rival && word.size()>=5 && expansion.front()==word.front() && expansion.back()==word.back() &&
+           consonants(expansion)==word_consonants &&
+           (!current || (current->edits==1 && !current->nearby && proposed->size()==word.size() && current->frequency<=most*2)) &&
+           std::ranges::all_of(spelling_scores,[&](const auto& item){
+               return item.edits!=1 || &item==current || item.frequency*5<most;
+           }))return expansion;
+        if(!current){
+            const bool weak_choices=singles<=1 || (singles<=3 && spoken.empty() && !other_slip && !key_slip && common_singles<2);
+            if(count==1 && !stronger_swap && swap_count<=1 && other_slip<=2 && weak_choices && weak_single &&
+               (spoken.empty() || spoken==expansion || spoken_distance>1))return expansion;
+            if(count!=1 || rival || strong_single || (supported && singles && other_slip))return proposed;
+            if(!spoken.empty() && spoken!=expansion && spoken_distance<=1 && frequencies_.at(spoken)>=most)return proposed;
+        }else{
+            if(current->edits==1){
+                if(current->candidate.size()>word.size() || current->frequency>=common_swap_frequency)return proposed;
+                if(singles>1 && margin<.7)return {};
+                if(current->extra || current->nearby ||
+                   current->candidate.substr(0,current->candidate.size()-1)==word.substr(0,word.size()-1))return proposed;
+            }
+            if(consonants(current->candidate)==word_consonants)return proposed;
+            if(count!=1 || rival)return {};
+        }
+        return expansion;
+    };
+    if(const auto combined=combined_choice())return finish(combined->candidate);
+    const auto without_vowels=[](std::string value) {
+        std::erase_if(value,[](char c){return std::string_view("aeiouy").find(c)!=std::string_view::npos;});
+        return value;
+    };
+    const bool weak_substitution=word.size()>=5 && best_distance==1 && best.size()==word.size() && frequency<2000000 &&
+        !best_context && !spelling_scores.front().nearby && !best_moves && !best_shape && !sound_matches.contains(best) &&
+        without_vowels(word)!=without_vowels(best);
+    constexpr std::string_view vowels="aeiou";
+    const bool weak_onset=best_distance==2 && !best_context && !best_moves && !best_shape &&
+        !sound_matches.contains(best) && best.front()!=word.front() && vowels.find(word.front())==std::string_view::npos &&
+        vowels.find(best.front())==std::string_view::npos && !combined_evidence(word,best,switched);
+    const bool reliable=!best.empty() && !weak_substitution && !weak_onset && (!title_name||safe_title_swap) &&
         (reliable_reorder||short_match||(best_shape&&margin>=.65)||
          (word.size()>3 && ((best_distance==1&&margin>=(word.size()<5?.85:.35))||
           (best_distance==2&&margin>=.8&&(word.size()>=7||best_context>=3.5))||
@@ -586,15 +1220,39 @@ std::optional<std::string> Engine::correct(std::string word, const std::vector<s
         const auto spoken_frequency=frequencies_.at(spoken);
         const bool spelling_agrees=spoken==best;
         const bool clear_sound=sound_margin>=(spelling_agrees||spoken_context>=3.5?.75:1.2) &&
-            (!title_name||(spoken_frequency>=common_swap_frequency&&sound_margin>=1.2)) &&
+            !title_name &&
             (spoken_frequency>=3000000||spoken_context>=3.5||(spelling_agrees&&spoken_frequency>=1500000)) &&
             (spoken_distance<=2||spelling_agrees||spoken_context>=3.5||
              (word.size()>=7&&spoken_distance<=3&&sound_margin>=1.2&&spoken_edits<=std::max(word.size(),spoken.size())*.5));
         const bool misleading_spelling=reliable&& !best_moves&&!best_shape&&!sound_matches.contains(best)&&
             best.front()!=word.front()&&spoken_frequency>=frequency*8&&spoken_distance<=2;
-        if(clear_sound&&(!reliable||misleading_spelling))return spoken;
+        if(clear_sound&&(!reliable||misleading_spelling))return finish(spoken);
     }
-    if(reliable)return best;
+    if(alternative && (spoken.empty() || spoken_distance>2))return alternative;
+    return finish(reliable?std::optional<std::string>{best}:std::nullopt);
+}
+
+// Probe the full dictionary only for tightly bounded spelling alternatives.
+std::optional<std::string> Engine::uncommon_spelling(const std::string& word,
+        const std::unordered_set<std::string>& switched) const {
+    constexpr std::string_view vowels="aeiou";
+    std::unordered_set<std::string> found;
+    const auto consider=[&](const std::string& value){
+        const auto entry=frequencies_.find(value);
+        if(value.front()==word.front() && entry!=frequencies_.end() && entry->second>=80000)found.insert(value);
+    };
+    for(const auto& item:switched)consider(item);
+    for(std::size_t i=1;i<=word.size() && found.size()<2;++i){
+        const auto a=word.substr(0,i),b=word.substr(i);
+        const bool vowel=!b.empty() && vowels.find(b.front())!=std::string_view::npos;
+        if(vowel || (!b.empty() && b.front()==a.back()))consider(a+b.substr(1));
+        consider(a+a.back()+b);
+        for(const char c:vowels){
+            consider(a+c+b);
+            if(vowel)consider(a+c+b.substr(1));
+        }
+    }
+    if(found.size()==1)return *found.begin();
     return {};
 }
 
@@ -662,8 +1320,13 @@ std::optional<Fix> Engine::correct_at_space(std::wstring_view before, std::wstri
                 std::optional<std::string> fix;
                 const bool recent=i+2>=tokens.size();
                 const bool unresolved=!frequencies_.contains(word) && !keep_.contains(word) && !contractions_.contains(word);
-                if (value==token.original && (current || (!personal_.contains(word) && (recent||unresolved) && word.size()>=2)))
-                    fix=correct(word,preceding,right,value);
+                if (value==token.original && (current || (!personal_.contains(word) && (recent||unresolved) && word.size()>=2))){
+                    // Only use words already inside the bounded, punctuation-free review window.
+                    const bool look_ahead=word.size()<=4 && unresolved && among(right,{"to","phone","message","text","email"});
+                    fix=correct(word,preceding,right,value,!sentence_continues(prefix),
+                        look_ahead && i+2<values.size()?lowercase(values[i+2]):std::string{},
+                        look_ahead && i+3<values.size()?lowercase(values[i+3]):std::string{});
+                }
                 auto replacement=fix?rendered(*fix,value):value;
                 if ((current||fix) && !replacement.empty() && replacement.front()>=L'a' && replacement.front()<=L'z' && !sentence_continues(prefix))
                     replacement.front()-=L'a'-L'A';

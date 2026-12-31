@@ -77,7 +77,7 @@ $latin1 = [Text.Encoding]::GetEncoding(28591)
 # A substring match alone cannot distinguish the entire dictionary from
 # a shortened copy. Pin the reviewed bytes inside the signed installer.
 function Read-ReviewedDictionary([string]$Path) {
-  $expectedDigest = 'A3DBAC9CF0D5416EBFD4F852D1D4D09F160F4D94B4C2A8E64C4C805D0D8BF9E4'
+  $expectedDigest = '783A1877B9FE0CCAC91D91DAB8A18E3D67574A85CE9790535D780E78C654FAE7'
   $bytes = [IO.File]::ReadAllBytes($Path)
   $sha = [Security.Cryptography.SHA256]::Create()
   try { $actual = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','') }

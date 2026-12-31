@@ -138,10 +138,12 @@ try {
     $bytes = [IO.File]::ReadAllBytes($list)
     if ($bytes[0] -ne 255 -or $bytes[1] -ne 254) { throw 'Wrong Windows spelling format.' }
     $original = [IO.File]::ReadAllLines($list)
-    foreach ($pair in @("ikm|I'm","ive|I've",'thims|this','aslo|also','yonug|young','avadable|available','gi|go','ust|just')) {
+    foreach ($pair in @("ikm|I'm","ive|I've",'thims|this','aslo|also','yonug|young','avadable|available','gi|go','ust|just',
+        'bcak|back','contniue|continue','desighner|designer','likley|likely','geneurally|generally','passowrd|password',
+        'acheiving|achieving','embarrasing|embarrassing','llok|look','comminly|commonly','syens|science',"couldn|couldn't")) {
         if ($original -cnotcontains $pair) { throw "Missing $pair" }
     }
-    if ($original -cmatch "^(nor|no|greta|its|were|lets|juts|rn|gonna)\|" -or
+    if ($original -cmatch "^(nor|no|greta|its|were|lets|juts|rn|gonna|giirl|peepul|publix|haven|cany|wud)\|" -or
         $original -cnotmatch "^[a-z]+\|[a-zA-Z]+('[a-z]+)?$") { throw 'Unexpected list entry.' }
     $time = [IO.File]::GetLastWriteTimeUtc($list)
     $null = Sync-FlowwriteWindowsList @sync

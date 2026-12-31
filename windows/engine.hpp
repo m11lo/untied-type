@@ -31,7 +31,11 @@ public:
 
 private:
     std::optional<std::string> correct(std::string word, const std::vector<std::string>& preceding,
-                                       std::string right, std::wstring_view original) const;
+                                       std::string right, std::wstring_view original, bool sentence_start,
+                                       const std::string& second, const std::string& third) const;
+    std::optional<std::string> sentence_reading(const std::string& word,
+        const std::vector<std::string>& preceding, const std::string& left, const std::string& right,
+        const std::string& next, const std::string& later) const;
     std::optional<std::string> correct_two_letters(const std::string& word, const std::string& left,
                                                    const std::string& right) const;
     unsigned long long phrase_count(const std::string& phrase) const;
@@ -39,14 +43,23 @@ private:
     bool sentence_continues(std::wstring_view before) const;
     bool nearby_key_change(std::string_view from, std::string_view to) const;
     unsigned extra_key_evidence(std::string_view from, std::string_view to) const;
+    double combined_evidence(const std::string& word, const std::string& target,
+                             const std::unordered_set<std::string>& switched) const;
+    std::optional<std::string> uncommon_spelling(const std::string& word,
+                             const std::unordered_set<std::string>& switched) const;
     std::unordered_map<std::string, unsigned long long> frequencies_;
     std::unordered_map<std::string, unsigned long long> phrases_;
+    std::unordered_map<std::string,std::vector<std::string>> after_word_,before_word_;
     std::unordered_map<std::string, std::vector<std::string>> index_;
     std::unordered_map<std::string, std::vector<std::string>> spelling_shapes_;
     std::unordered_map<std::string, std::vector<std::string>> by_letter_order_;
     SoundIndex sound_index_;
     std::vector<std::pair<std::string, unsigned long long>> short_words_;
     std::unordered_map<std::string, std::string> common_;
+    std::unordered_map<std::string, std::string> spoken_hints_;
+    std::unordered_map<std::string,std::vector<std::string>> reviewed_readings_;
+    std::vector<std::pair<std::string,std::string>> endings_;
+    std::unordered_set<std::string> possible_names_;
     std::unordered_map<std::string, std::string> short_defaults_;
     std::unordered_set<std::string> keep_;
     std::unordered_set<std::string> abbreviations_;

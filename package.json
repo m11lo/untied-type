@@ -8,6 +8,7 @@
     "start": "node scripts/serve.mjs",
     "data": "node scripts/prepare-data.mjs",
     "security:assets": "node scripts/web-security.mjs --check",
+    "check:windows-list": "node scripts/prepare-windows-pairs.mjs --check",
     "security:assets:write": "node scripts/web-security.mjs --write",
     "security:deployment": "node scripts/verify-deployment.mjs",
     "security:lint": "node qa/browser/node_modules/eslint/bin/eslint.js --config qa/browser/eslint.config.mjs dist scripts windows qa/browser-*.mjs",

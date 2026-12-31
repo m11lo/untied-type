@@ -22,6 +22,7 @@ jobs:
         with:
           node-version: '24.16.0'
       - run: npm test
+      - run: npm run check:windows-list
       - run: npm run security:assets
       - run: npm ci --prefix qa/browser --ignore-scripts
       - run: npm audit --prefix qa/browser --audit-level=moderate
